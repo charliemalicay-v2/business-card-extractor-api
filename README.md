@@ -162,6 +162,15 @@ To run the Postman collection from the command line against a running API (test 
 npx newman run postman/business-card-extractor-api.postman_collection.json --working-dir postman
 ```
 
+To run the [use case](#use-cases) checks in `e2e/` with Playwright against a running API
+(set `API_BASE_URL` if it is not on `localhost:8000`):
+
+```bash
+pip install -r e2e/requirements.txt
+playwright install chromium
+pytest e2e
+```
+
 ## Release Notes
 
 ### 0.4.0 ([#6](../../pull/6), [#7](../../pull/7), [#8](../../pull/8), [#9](../../pull/9))
