@@ -748,3 +748,28 @@ def test_resolve_review_stays_pending_until_every_conflict_is_resolved(client):
 
     assert second.status_code == 200
     assert second.json()["status"] == "confirmed"
+
+
+@pytest.mark.parametrize(
+    "params", [{"page": 0}, {"page": -1}, {"page": 10**20}, {"page_size": 0}, {"page_size": -1}, {"page_size": 101}]
+)
+def test_list_cards_rejects_out_of_range_pagination(client, params):
+    response = client.get("/cards", params=params)
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "invalid_pagination"
+
+
+def test_list_cards_accepts_maximum_page_size(client):
+    assert client.get("/cards", params={"page_size": 100}).status_code == 200
+
+
+@pytest.mark.parametrize("value", [1, None, ["a"], {"b": "c"}])
+def test_update_card_rejects_non_string_optional_field_values(client, value):
+    upload = client.post("/cards", files={"file": ("card.png", _card_image_bytes(), "image/png")})
+    card_id = upload.json()["id"]
+
+    response = client.patch(f"/cards/{card_id}", data={"optional_fields": json.dumps({"a": value})})
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "invalid_update_payload"

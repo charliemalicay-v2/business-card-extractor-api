@@ -70,6 +70,13 @@ model are actually available in the environment; otherwise those dependencies ar
 unit-test isolation (see `.kiro/specs/business-card-extractor/tasks.md` for details on what has
 and hasn't been verified against real dependencies).
 
+To run the Postman collection from the command line against a running API (test files are in
+`postman/files/`; it creates and deletes records, so don't point it at data you care about):
+
+```bash
+npx newman run postman/business-card-extractor-api.postman_collection.json --working-dir postman
+```
+
 ## Release Notes
 
 ### 0.4.0 ([#6](../../pull/6), [#7](../../pull/7), [#8](../../pull/8), [#9](../../pull/9))

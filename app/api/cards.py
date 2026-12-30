@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi import status as http_status
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 
 from app.api.dependencies import get_card_processing_service, get_card_repository, get_image_storage
 from app.config import settings
@@ -26,6 +27,10 @@ from app.services.image_type import detect_image_type, media_type_for_extension
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/cards", tags=["cards"])
+
+# Out-of-range values would otherwise reach the database as a negative or overflowing OFFSET/LIMIT.
+_MAX_PAGE = 1_000_000
+_MAX_PAGE_SIZE = 100
 
 
 def _unsupported_format(content_type: str | None) -> HTTPException:
@@ -139,6 +144,15 @@ def list_cards(
     repository: CardRepository = Depends(get_card_repository),
     image_storage: ImageStorage = Depends(get_image_storage),
 ) -> CardListResponse:
+    if not (1 <= page <= _MAX_PAGE and 1 <= page_size <= _MAX_PAGE_SIZE):
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error_code": "invalid_pagination",
+                "message": f"page must be 1-{_MAX_PAGE} and page_size must be 1-{_MAX_PAGE_SIZE}.",
+            },
+        )
+
     records, total = repository.list(status=status, page=page, page_size=page_size)
     return CardListResponse(
         items=[CardListItemResponse.from_record(r, image_storage) for r in records],
@@ -226,14 +240,21 @@ async def update_card(
                 },
             )
 
-    update_payload = CardUpdateRequest(
-        name_value=name_value,
-        position_value=position_value,
-        company_value=company_value,
-        email_value=email_value,
-        phone_value=phone_value,
-        optional_fields=parsed_optional_fields,
-    )
+    try:
+        update_payload = CardUpdateRequest(
+            name_value=name_value,
+            position_value=position_value,
+            company_value=company_value,
+            email_value=email_value,
+            phone_value=phone_value,
+            optional_fields=parsed_optional_fields,
+        )
+    except ValidationError as exc:
+        # The form fields are already strings, so only optional_fields' values can fail.
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": "invalid_update_payload", "message": "optional_fields values must be strings."},
+        ) from exc
     fields = update_payload.model_dump(exclude_none=True)
 
     if not fields and file is None:
