@@ -63,7 +63,9 @@ pytest
 ```
 
 Integration and end-to-end tests require the local Postgres container from `docker compose up
--d` to be running. Some tests exercise real OCR/LLM behavior only when Tesseract and a real GGUF
+-d` to be running. Tests use their own `business_cards_test` database, which they create and
+migrate automatically, so your development data is left alone. To point them elsewhere, set
+`TEST_DATABASE_URL`; its database name must end in `_test`. Some tests exercise real OCR/LLM behavior only when Tesseract and a real GGUF
 model are actually available in the environment; otherwise those dependencies are faked for
 unit-test isolation (see `.kiro/specs/business-card-extractor/tasks.md` for details on what has
 and hasn't been verified against real dependencies).

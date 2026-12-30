@@ -678,3 +678,73 @@ def test_delete_card_returns_404_when_record_disappears_before_delete(client):
 
     assert response.status_code == 404
     assert response.json()["error_code"] == "record_not_found"
+
+
+@pytest.mark.parametrize("payload", [b"<script>alert(1)</script>", b"\x89PNG\r\n\x1a\n<script>alert(1)</script>"])
+def test_update_card_rejects_non_image_bytes_labelled_as_image(client, tmp_path, payload):
+    upload = client.post("/cards", files={"file": ("card.png", _card_image_bytes(), "image/png")})
+    card_id = upload.json()["id"]
+
+    response = client.patch(f"/cards/{card_id}", files={"file": ("x.html", payload, "image/png")})
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "invalid_image"
+    assert [path.suffix for path in tmp_path.iterdir()] == [".png"]
+    assert client.get(f"/cards/{card_id}/image").content == _card_image_bytes()
+
+
+@pytest.mark.parametrize("method", ["post", "patch"])
+def test_uploaded_filename_cannot_choose_how_the_image_is_served(client, method):
+    polyglot = _card_image_bytes() + b"<script>alert(1)</script>"
+    files = {"file": ("x.html", polyglot, "image/png")}
+    if method == "post":
+        card_id = client.post("/cards", files=files).json()["id"]
+    else:
+        card_id = client.post("/cards", files={"file": ("card.png", _card_image_bytes(), "image/png")}).json()["id"]
+        assert client.patch(f"/cards/{card_id}", files=files).status_code == 200
+
+    response = client.get(f"/cards/{card_id}/image")
+
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_get_card_image_does_not_serve_previously_stored_html_as_html(client, tmp_path):
+    upload = client.post("/cards", files={"file": ("card.png", _card_image_bytes(), "image/png")})
+    card_id = upload.json()["id"]
+    (tmp_path / "legacy.html").write_bytes(b"<script>alert(1)</script>")
+    CardRepository(client.db_session).update(uuid.UUID(card_id), {"image_storage_key": "legacy.html"})
+
+    response = client.get(f"/cards/{card_id}/image")
+
+    assert response.headers["content-type"] == "application/octet-stream"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_cors_preflight_allows_delete(client):
+    response = client.options(
+        f"/cards/{uuid.uuid4()}",
+        headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "DELETE"},
+    )
+
+    assert response.status_code == 200
+    assert "DELETE" in response.headers["access-control-allow-methods"]
+
+
+def test_resolve_review_stays_pending_until_every_conflict_is_resolved(client):
+    upload = client.post("/cards", files={"file": ("card.png", _card_image_bytes(), "image/png")})
+    card_id = upload.json()["id"]
+    CardRepository(client.db_session).update(
+        uuid.UUID(card_id), {"status": "needs_review", "name_status": "conflict", "company_status": "conflict"}
+    )
+
+    first = client.patch(f"/cards/{card_id}/review", json={"name": "Jane Doe"})
+
+    assert first.status_code == 200
+    assert first.json()["status"] == "needs_review"
+    assert first.json()["fields"]["company"]["status"] == "conflict"
+
+    second = client.patch(f"/cards/{card_id}/review", json={"company": "Acme Corp"})
+
+    assert second.status_code == 200
+    assert second.json()["status"] == "confirmed"

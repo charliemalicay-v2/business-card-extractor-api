@@ -143,7 +143,7 @@ def test_process_raises_and_persists_nothing_when_extraction_service_unavailable
 def test_process_persists_uploaded_image_and_sets_storage_key(db_session, image_storage, tmp_path):
     service = _build_service(db_session, _FakeLlmExtractionService(), image_storage)
 
-    record = service.process(_card_image_bytes(), image_filename="card.png", content_type="image/png")
+    record = service.process(_card_image_bytes(), image_filename="card.png")
 
     assert record.image_storage_key is not None
     assert record.image_storage_key.endswith(".png")
@@ -151,15 +151,14 @@ def test_process_persists_uploaded_image_and_sets_storage_key(db_session, image_
     assert stored_path.read_bytes() == _card_image_bytes()
 
 
-def test_process_stores_image_with_no_extension_when_filename_and_content_type_are_absent(
-    db_session, image_storage, tmp_path
-):
+@pytest.mark.parametrize("filename", [None, "card.html"])
+def test_process_takes_extension_from_image_content_not_filename(db_session, image_storage, tmp_path, filename):
     service = _build_service(db_session, _FakeLlmExtractionService(), image_storage)
 
-    record = service.process(_card_image_bytes())
+    record = service.process(_card_image_bytes(), image_filename=filename)
 
     assert record.image_storage_key is not None
-    assert "." not in record.image_storage_key
+    assert record.image_storage_key.endswith(".png")
     stored_path = tmp_path / record.image_storage_key
     assert stored_path.read_bytes() == _card_image_bytes()
 

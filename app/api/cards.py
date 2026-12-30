@@ -17,27 +17,30 @@ from app.schemas.response import (
     ReviewResolutionRequest,
 )
 from app.services.card_processing_service import CardProcessingService
-from app.services.exceptions import ImageStorageError
+from app.services.exceptions import ImageStorageError, InvalidImageError
+from app.services.image_preprocessor import ImagePreprocessor
 from app.services.image_storage import ImageStorage, generate_image_storage_key
 from app.services.image_storage.local_storage import LocalImageStorage
+from app.services.image_type import detect_image_type, media_type_for_extension
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/cards", tags=["cards"])
 
 
+def _unsupported_format(content_type: str | None) -> HTTPException:
+    return HTTPException(
+        status_code=http_status.HTTP_400_BAD_REQUEST,
+        detail={
+            "error_code": "unsupported_format",
+            "message": f"Unsupported content type '{content_type}'. Allowed: {settings.allowed_content_types}.",
+        },
+    )
+
+
 async def _read_and_validate_image(file: UploadFile) -> bytes:
     if file.content_type not in settings.allowed_content_types:
-        raise HTTPException(
-            status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error_code": "unsupported_format",
-                "message": (
-                    f"Unsupported content type '{file.content_type}'. "
-                    f"Allowed: {settings.allowed_content_types}."
-                ),
-            },
-        )
+        raise _unsupported_format(file.content_type)
 
     raw_bytes = await file.read()
 
@@ -56,6 +59,13 @@ async def _read_and_validate_image(file: UploadFile) -> bytes:
             detail={"error_code": "invalid_image", "message": "Uploaded file is empty."},
         )
 
+    image_type = detect_image_type(raw_bytes)
+    if image_type is None:
+        raise InvalidImageError("Uploaded file is not a PNG or JPEG image.")
+    if image_type[0] not in settings.allowed_content_types:
+        raise _unsupported_format(image_type[0])
+    ImagePreprocessor().load(raw_bytes)  # raises InvalidImageError if it does not decode
+
     return raw_bytes
 
 
@@ -67,7 +77,7 @@ async def upload_card(
 ) -> CardResponse:
     raw_bytes = await _read_and_validate_image(file)
 
-    record = service.process(raw_bytes, image_filename=file.filename, content_type=file.content_type)
+    record = service.process(raw_bytes, image_filename=file.filename)
     return CardResponse.from_record(record, image_storage)
 
 
@@ -113,7 +123,12 @@ def get_card_image(
     if not path.is_file():
         raise image_not_found
 
-    return FileResponse(path)
+    # Keys stored before the type was detected from content may carry any extension.
+    return FileResponse(
+        path,
+        media_type=media_type_for_extension(path.suffix),
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("", response_model=CardListResponse)
@@ -233,8 +248,8 @@ async def update_card(
     old_image_storage_key = record.image_storage_key
     if file is not None:
         raw_bytes = await _read_and_validate_image(file)
-        new_key = generate_image_storage_key(file.filename)
-        image_storage.put(new_key, raw_bytes, file.content_type or "application/octet-stream")
+        new_key = generate_image_storage_key(raw_bytes)
+        image_storage.put(new_key, raw_bytes, detect_image_type(raw_bytes)[0])
         fields["image_storage_key"] = new_key
         fields["image_filename"] = file.filename
 

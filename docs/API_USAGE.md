@@ -195,8 +195,9 @@ right).
 ```
 
 The overall record status flips to `confirmed` once every conflicting field has been
-resolved (a `PATCH` only needs to include the fields you're resolving — omit fields
-that weren't in conflict).
+resolved. A `PATCH` only needs to include the fields you're resolving, and you can resolve
+them over several requests; the record stays `needs_review` while any field is still in
+`conflict`.
 
 **Rejecting an invalid resolution attempt:**
 

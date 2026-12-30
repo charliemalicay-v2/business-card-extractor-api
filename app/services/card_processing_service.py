@@ -5,6 +5,7 @@ from app.services.card_classifier import CardClassifier
 from app.services.exceptions import NotABusinessCardError, OcrNoTextError
 from app.services.image_preprocessor import ImagePreprocessor
 from app.services.image_storage import ImageStorage, generate_image_storage_key
+from app.services.image_type import detect_image_type
 from app.services.llm.extraction_service import LlmExtractionService
 from app.services.ocr_service import OcrService
 from app.services.qr_service import QrService
@@ -39,7 +40,6 @@ class CardProcessingService:
         self,
         raw_bytes: bytes,
         image_filename: str | None = None,
-        content_type: str | None = None,
     ) -> BusinessCardRecord:
         image = self._image_preprocessor.load(raw_bytes)
 
@@ -55,14 +55,15 @@ class CardProcessingService:
         llm_result = self._llm_extraction_service.extract(ocr_text)
         reconciled = self._reconciliation_service.reconcile(llm_result, qr_result)
 
-        image_storage_key = self._store_image(raw_bytes, image_filename, content_type)
+        image_storage_key = self._store_image(raw_bytes)
 
         record = self._build_record(reconciled, qr_result, ocr_text, image_filename, image_storage_key)
         return self._card_repository.create(record)
 
-    def _store_image(self, raw_bytes: bytes, image_filename: str | None, content_type: str | None) -> str:
-        key = generate_image_storage_key(image_filename)
-        self._image_storage.put(key, raw_bytes, content_type or _DEFAULT_CONTENT_TYPE)
+    def _store_image(self, raw_bytes: bytes) -> str:
+        key = generate_image_storage_key(raw_bytes)
+        image_type = detect_image_type(raw_bytes)
+        self._image_storage.put(key, raw_bytes, image_type[0] if image_type else _DEFAULT_CONTENT_TYPE)
         return key
 
     def _build_record(
