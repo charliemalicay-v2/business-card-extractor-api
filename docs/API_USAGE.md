@@ -195,8 +195,9 @@ right).
 ```
 
 The overall record status flips to `confirmed` once every conflicting field has been
-resolved (a `PATCH` only needs to include the fields you're resolving — omit fields
-that weren't in conflict).
+resolved. A `PATCH` only needs to include the fields you're resolving, and you can resolve
+them over several requests; the record stays `needs_review` while any field is still in
+`conflict`.
 
 **Rejecting an invalid resolution attempt:**
 
@@ -253,6 +254,9 @@ Omit `status` to list everything:
 ```bash
 curl "http://localhost:8000/cards?page=1&page_size=20"
 ```
+
+`page` starts at 1 and `page_size` must be between 1 and 100 (default 20). Values outside
+those ranges return `400 invalid_pagination`.
 
 ---
 
@@ -339,6 +343,10 @@ curl -i -X PATCH http://localhost:8000/cards/<id>
 # optional_fields isn't valid JSON, or isn't a JSON object
 curl -i -X PATCH http://localhost:8000/cards/<id> -F "optional_fields=not-json"
 # -> 400 {"error_code": "invalid_update_payload", "message": "optional_fields must be valid JSON."}
+
+# optional_fields has a value that is not a string
+curl -i -X PATCH http://localhost:8000/cards/<id> -F 'optional_fields={"a": 1}'
+# -> 400 {"error_code": "invalid_update_payload", "message": "optional_fields values must be strings."}
 ```
 
 `PATCH /cards/{id}` is independent of `PATCH /cards/{id}/review` — updating field values here
@@ -379,7 +387,8 @@ database row.
 | Local LLM model isn't loaded/available | 503 | `extraction_service_unavailable` |
 | Record id doesn't exist | 404 | `record_not_found` |
 | Review payload invalid (empty, or record not in `needs_review`) | 400 | `invalid_review_payload` |
-| Update payload invalid (no fields/image, or `optional_fields` isn't a valid JSON object) | 400 | `invalid_update_payload` |
+| Update payload invalid (no fields/image, or `optional_fields` isn't a JSON object of string values) | 400 | `invalid_update_payload` |
+| `page` or `page_size` out of range | 400 | `invalid_pagination` |
 | No stored image for this record, or `GET /cards/{id}/image` used on a non-local backend | 404 | `image_not_found` |
 | Image storage backend (local disk / S3 / Supabase) failed to read, write, or delete | 502 | `image_storage_unavailable` |
 | Database write failed | 500 | `persistence_failed` |

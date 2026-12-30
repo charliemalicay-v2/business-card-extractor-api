@@ -73,7 +73,8 @@ class CardRepository:
                 setattr(record, f"{field_name}_value", resolved_fields[field_name])
                 setattr(record, f"{field_name}_status", "confirmed")
 
-        record.status = "confirmed"
+        has_conflict = any(getattr(record, f"{name}_status") == "conflict" for name in _FIELD_NAMES)
+        record.status = "needs_review" if has_conflict else "confirmed"
         self._session.commit()
         self._session.refresh(record)
         return record
