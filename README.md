@@ -47,14 +47,99 @@ uvicorn app.main:app --reload
   scenarios (upload, review-conflict resolution, listing, error handling).
 - A ready-to-import Postman collection is available at
   [postman/business-card-extractor-api.postman_collection.json](postman/business-card-extractor-api.postman_collection.json),
-  organized into **Health**, **Cards - Upload**, **Cards - Retrieval**, and
-  **Cards - Review** folders, with test scripts and a `card_id` variable that auto-chains
-  between requests. Import it into Postman and set the `base_url` collection variable if
+  organized into **Health**, **Cards - Upload**, **Cards - Retrieval**, **Cards - Review**,
+  **Cards - Update**, and **Cards - Delete** folders, with test scripts and a `card_id`
+  variable that auto-chains between requests. Import it into Postman and set the `base_url` collection variable if
   not running on `localhost:8000`.
 
 If the LLM model fails to load at startup (e.g. `LLM_MODEL_PATH` not set or the model file is
 missing), the app still starts and serves requests, but `POST /cards` will return `503
 extraction_service_unavailable` until the model is available.
+
+## Use cases
+
+The API serves two roles. A **client app** captures card images and reads back contacts. An
+**operator** checks and corrects what was extracted. There is no authentication, so both roles
+use the same endpoints and the API should only be exposed to trusted users.
+
+| # | Use case | Actor | Endpoint |
+|---|---|---|---|
+| 1 | Check that the service is running | Client app | `GET /health` |
+| 2 | Turn a card photo into a contact | Client app | `POST /cards` |
+| 3 | Browse contacts and find those awaiting review | Client app, operator | `GET /cards` |
+| 4 | View one contact and its raw OCR text | Client app, operator | `GET /cards/{id}` |
+| 5 | View the original card image | Operator | `GET /cards/{id}/image` |
+| 6 | Resolve disagreements between the print and the QR code | Operator | `PATCH /cards/{id}/review` |
+| 7 | Correct a contact or replace its image | Operator | `PATCH /cards/{id}` |
+| 8 | Remove a contact | Operator | `DELETE /cards/{id}` |
+
+### 1. Check that the service is running
+
+`GET /health` returns `200 {"status": "ok"}`. It only shows that the web server is up; it does
+not check the database, storage or LLM model.
+
+### 2. Turn a card photo into a contact
+
+**Goal:** save a person's details without typing them.
+
+1. The client sends a PNG or JPEG (up to 10 MB by default) as the `file` form field to
+   `POST /cards`.
+2. The API checks that the image looks like a business card, reads its text and QR code,
+   extracts the fields and compares the two sources.
+3. It returns `201` with the record. The status is `confirmed` if no field disagrees, or
+   `needs_review` if one does (continue with use case 6).
+
+**If it fails:** `400` for an unsupported or invalid file, `413` if it is too large, `422` if
+it is not recognised as a business card (including when no text can be read), `502` if the image
+cannot be stored, and `503` if the LLM model is unavailable.
+
+`confirmed` does not mean a person has checked the record. A card without a QR code has nothing
+to compare against, so its fields are marked `unverified` and the record is `confirmed`.
+
+### 3. Browse contacts and find those awaiting review
+
+`GET /cards` lists records, newest first. Use `page` (from 1) and `page_size` (1-100, default
+20) to page through them. `GET /cards?status=needs_review` gives the operator's work queue.
+List items omit the raw OCR text.
+
+### 4. View one contact
+
+`GET /cards/{id}` returns each field's value, status and both candidates (`ocr_llm_value` and
+`qr_value`), plus `raw_ocr_text` and `image_url`. It returns `404` for an unknown id.
+
+### 5. View the original card image
+
+Open the record's `image_url` to check a value against the card itself. With local storage it
+points to `GET /cards/{id}/image`; with S3 or Supabase it is a link to that service.
+
+### 6. Resolve a review
+
+**Goal:** decide the correct value where the printed text and the QR code disagree.
+
+1. Find the record with `GET /cards?status=needs_review`.
+2. Compare the candidates for each field whose status is `conflict`.
+3. Send the chosen values, for example `{"company": "Acme Corporation"}`, to
+   `PATCH /cards/{id}/review`. You can send any value, not only one of the candidates.
+4. The record becomes `confirmed` once no field is in `conflict`.
+
+It returns `400` if the record is not pending review or the body names no field.
+
+### 7. Correct a contact or replace its image
+
+`PATCH /cards/{id}` takes form fields: `name_value`, `position_value`, `company_value`,
+`email_value`, `phone_value`, `optional_fields` (a JSON object of strings, which replaces the
+existing one) and `file` (a new image).
+
+- A new image is stored as is. Fields are not extracted from it again.
+- Editing a field does not clear its `conflict` status. Use case 6 does that.
+- This endpoint cannot set a field to empty.
+
+### 8. Remove a contact
+
+`DELETE /cards/{id}` removes the record and its stored image, and returns `204`. It returns
+`404` if the record is already gone.
+
+See [docs/API_USAGE.md](docs/API_USAGE.md) for full request and response examples.
 
 ## Running tests
 
